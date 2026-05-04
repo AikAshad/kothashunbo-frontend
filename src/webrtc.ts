@@ -2,19 +2,20 @@ import socket from "./socket";
 
 export const STUN_SERVERS = {
   iceServers: [
-    { urls: "stun:stun.l.google.com:19302" },
-
-    // TURN server (main fix)
+    {
+      urls: "stun:stun.l.google.com:19302",
+    },
     {
       urls: [
-        "turn:relay1.expressturn.com:3478",
-        "turn:relay1.expressturn.com:80",
+        "turn:relay1.expressturn.com:3478?transport=udp",
+        "turn:relay1.expressturn.com:80?transport=tcp",
       ],
       username: "efX5H4G6JZ8K3Y7L",
       credential: "efX5H4G6JZ8K3Y7L",
-    }
+    },
   ],
 };
+
 export class WebRTCManager {
   peerConnection: RTCPeerConnection | null = null;
   dataChannel: RTCDataChannel | null = null;
@@ -38,24 +39,22 @@ export class WebRTCManager {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       throw new Error("API_NOT_SUPPORTED");
     }
-    try {
-      this.localStream = await navigator.mediaDevices.getUserMedia({
-        video: true,
-        audio: true,
-      });
-      return this.localStream;
-    } catch (error: any) {
-      console.error("Media capture failed:", error);
-      throw error;
-    }
+
+    this.localStream = await navigator.mediaDevices.getUserMedia({
+      video: true,
+      audio: true,
+    });
+
+    return this.localStream;
   }
 
   initPeerConnection(targetSocketId: string) {
     this.targetSocketId = targetSocketId;
-  this.peerConnection = new RTCPeerConnection({
-  ...STUN_SERVERS,
-  iceTransportPolicy: "all", // or "relay" if still fails
-});
+
+    this.peerConnection = new RTCPeerConnection({
+      ...STUN_SERVERS,
+      iceTransportPolicy: "relay", // FORCE TURN (important)
+    });
 
     this.peerConnection.onicecandidate = (event) => {
       if (event.candidate) {
@@ -72,7 +71,9 @@ export class WebRTCManager {
 
     this.peerConnection.onconnectionstatechange = () => {
       if (this.peerConnection) {
-        this.onConnectionStateChange(this.peerConnection.connectionState);
+        this.onConnectionStateChange(
+          this.peerConnection.connectionState
+        );
       }
     };
 
@@ -87,6 +88,7 @@ export class WebRTCManager {
 
   setupDataChannel(channel: RTCDataChannel) {
     this.dataChannel = channel;
+
     this.dataChannel.onmessage = (event) => {
       this.onDataChannelMessage(event.data);
     };
@@ -94,64 +96,56 @@ export class WebRTCManager {
 
   async createOffer(targetSocketId: string, callerName: string) {
     const pc = this.initPeerConnection(targetSocketId);
+
     const dc = pc.createDataChannel("chat");
     this.setupDataChannel(dc);
 
     const offer = await pc.createOffer();
     await pc.setLocalDescription(offer);
-    socket.emit("call-user", { targetSocketId, offer, callerName });
+
+    socket.emit("call-user", {
+      targetSocketId,
+      offer,
+      callerName,
+    });
+
     return offer;
   }
 
   async handleIncomingCall(from: string, offer: RTCSessionDescriptionInit) {
-    console.log(`[WebRTC] Handling incoming call from ${from}`);
     const pc = this.initPeerConnection(from);
+
     pc.ondatachannel = (event) => {
-      console.log("[WebRTC] Remote data channel received");
       this.setupDataChannel(event.channel);
     };
 
-    try {
-      await pc.setRemoteDescription(new RTCSessionDescription(offer));
-      const answer = await pc.createAnswer();
-      await pc.setLocalDescription(answer);
-      socket.emit("answer-call", { targetSocketId: from, answer, accepted: true });
-      return answer;
-    } catch (error) {
-      console.error("[WebRTC] Failed to handle incoming call:", error);
-      throw error;
-    }
+    await pc.setRemoteDescription(new RTCSessionDescription(offer));
+
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+
+    socket.emit("answer-call", {
+      targetSocketId: from,
+      answer,
+      accepted: true,
+    });
+
+    return answer;
   }
 
   async handleCallAnswered(answer: RTCSessionDescriptionInit) {
     if (this.peerConnection) {
-      console.log("[WebRTC] Call answered, setting remote description");
-      await this.peerConnection.setRemoteDescription(new RTCSessionDescription(answer));
+      await this.peerConnection.setRemoteDescription(
+        new RTCSessionDescription(answer)
+      );
     }
   }
 
   async handleIceCandidate(candidate: RTCIceCandidateInit) {
     if (this.peerConnection && this.peerConnection.remoteDescription) {
-      try {
-        await this.peerConnection.addIceCandidate(new RTCIceCandidate(candidate));
-      } catch (e) {
-        console.error("[WebRTC] Error adding ice candidate", e);
-      }
-    } else if (this.peerConnection) {
-      // Queue candidate if remote description not yet set
-      console.log("[WebRTC] Queuing ICE candidate (remote description not set)");
-      const checkInterval = setInterval(async () => {
-        if (this.peerConnection?.remoteDescription) {
-          clearInterval(checkInterval);
-          try {
-            await this.peerConnection.addIceCandidate(new RTCIceCandidate(candidate));
-          } catch (e) {
-            console.error("[WebRTC] Error adding queued ice candidate", e);
-          }
-        }
-      }, 100);
-      // Timeout after 10s
-      setTimeout(() => clearInterval(checkInterval), 10000);
+      await this.peerConnection.addIceCandidate(
+        new RTCIceCandidate(candidate)
+      );
     }
   }
 
@@ -168,10 +162,12 @@ export class WebRTCManager {
       this.dataChannel.close();
       this.dataChannel = null;
     }
+
     if (this.peerConnection) {
       this.peerConnection.close();
       this.peerConnection = null;
     }
+
     if (this.localStream) {
       this.localStream.getTracks().forEach((track) => track.stop());
       this.localStream = null;
