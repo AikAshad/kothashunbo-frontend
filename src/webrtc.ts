@@ -2,24 +2,19 @@ import socket from "./socket";
 
 export const STUN_SERVERS = {
   iceServers: [
+    { urls: "stun:stun.l.google.com:19302" },
+
+    // TURN server (main fix)
     {
       urls: [
-        "stun:stun.l.google.com:19302",
-        "stun:stun1.l.google.com:19302",
+        "turn:relay1.expressturn.com:3478",
+        "turn:relay1.expressturn.com:80",
       ],
-    },
-    {
-      urls: [
-        "turn:openrelay.metered.ca:80?transport=udp",
-        "turn:openrelay.metered.ca:80?transport=tcp",
-        "turn:openrelay.metered.ca:443?transport=tcp",
-      ],
-      username: "openrelayproject",
-      credential: "openrelayproject",
-    },
+      username: "efX5H4G6JZ8K3Y7L",
+      credential: "efX5H4G6JZ8K3Y7L",
+    }
   ],
 };
-
 export class WebRTCManager {
   peerConnection: RTCPeerConnection | null = null;
   dataChannel: RTCDataChannel | null = null;
@@ -57,7 +52,10 @@ export class WebRTCManager {
 
   initPeerConnection(targetSocketId: string) {
     this.targetSocketId = targetSocketId;
-    this.peerConnection = new RTCPeerConnection(STUN_SERVERS);
+  this.peerConnection = new RTCPeerConnection({
+  ...STUN_SERVERS,
+  iceTransportPolicy: "all", // or "relay" if still fails
+});
 
     this.peerConnection.onicecandidate = (event) => {
       if (event.candidate) {
